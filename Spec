@@ -1,0 +1,165 @@
+Project Specification: "Gmail Sentinel" - An AI Email Labeling Agent
+
+1. Project Goal
+
+Create a full-stack web application and backend service that acts as a personal AI agent for Gmail. The agent will monitor a user's Gmail activity, learn from the unread emails they delete, and proactively apply a "AI Low-Priority" label to new, similar incoming emails. The entire system must be secure, scalable for multiple users, and feature a simple web interface for non-technical users to sign up and manage the service.
+
+2. Core Features
+
+Secure User Onboarding: Users sign up and authenticate using their existing Google Account (OAuth 2.0).
+
+Continuous Learning: The agent monitors for delete events on unread emails in near real-time.
+
+Intelligent Labeling: The agent uses the Gemini API to analyze new emails against the user's recent deletion patterns.
+
+Automated Action: The agent applies a custom Gmail label (AI Low-Priority) to emails it identifies as low priority.
+
+Multi-Tenant Architecture: The system must securely handle multiple users, ensuring each user's data and agent behavior are completely isolated.
+
+Simple Management UI: A web dashboard allows users to enable/disable the agent and view its status.
+
+3. System Architecture & Technology Stack
+
+Frontend: A simple web application built with React and hosted on Firebase Hosting.
+
+Authentication: Firebase Authentication using the Google Sign-In provider.
+
+Backend Logic: Serverless functions written in Node.js and deployed on Google Cloud Functions.
+
+Database: Firestore to store user information, securely encrypted API tokens, and learning examples.
+
+Event Bus: Google Cloud Pub/Sub to receive push notifications from the Gmail API.
+
+AI Model: The Gemini 1.5 Pro API (gemini-1.5-pro-latest) for email content analysis and decision-making.
+
+Primary API: The Google Gmail API.
+
+4. Detailed Workflow Specifications
+
+Workflow 1: User Onboarding and Activation
+
+UI: The user visits the web app and clicks "Connect with Google."
+
+Authentication: This initiates the Firebase Authentication flow. The user is prompted to grant permission via the Google OAuth 2.0 consent screen.
+
+Required Scopes:
+
+https://www.googleapis.com/auth/gmail.modify (to read emails, create/apply labels)
+
+https://www.googleapis.com/auth/userinfo.email (to identify the user)
+
+https://www.googleapis.com/auth/userinfo.profile (for display name/picture)
+
+Backend (Cloud Function - onUserCreate):
+
+Upon successful authentication, a new user document is created in the users collection in Firestore.
+
+The user's OAuth access_token and, critically, their refresh_token are securely stored in this document. The refresh token is essential for maintaining long-term access.
+
+Agent Activation (Cloud Function - activateAgent):
+
+After storing the tokens, this function is triggered.
+
+It uses the user's credentials to call the Gmail API's users.watch() method. This "subscribes" the user's inbox to a specific Google Cloud Pub/Sub topic, which will receive notifications of any changes.
+
+It also checks if a label named AI Low-Priority exists. If not, it creates it using the users.labels.create() method.
+
+The user's status in Firestore is set to active.
+
+Workflow 2: Learning from a Deletion
+
+Trigger: A user deletes an unread email in their Gmail interface.
+
+Notification: The Gmail API sends a push notification to the configured Pub/Sub topic. The notification payload contains the user's email address and history ID.
+
+Event Handler (Cloud Function - learnFromDeletion):
+
+The Pub/Sub message triggers this function.
+
+The function parses the user's email address from the payload to identify the user.
+
+It retrieves the user's refresh_token from their document in Firestore.
+
+It uses the Gmail API's users.history.list() method to find what changed. It specifically looks for messages that had the UNREAD label removed at the same time as the INBOX label.
+
+If such a message is found, it fetches the full message content (users.messages.get with format: 'full').
+
+It extracts the Subject, From header, and a condensed plain-text version of the body.
+
+This extracted data is stored as a new document in a sub-collection named deletedEmailExamples under the user's document in Firestore.
+
+Constraint: To keep the learning data fresh, only the 20 most recent examples should be kept. The function should delete the oldest example if the count exceeds 20.
+
+Workflow 3: Labeling a New Email
+
+Trigger: A new email arrives in the user's inbox.
+
+Notification: The Gmail API sends another push notification to the same Pub/Sub topic.
+
+Event Handler (Cloud Function - processNewEmail):
+
+This function is triggered by the Pub/Sub message.
+
+It identifies the user and fetches their credentials, same as the learning workflow.
+
+It uses the history ID to find the new message ID and confirms it was a new message added to the inbox.
+
+It fetches the full content of the new email.
+
+It retrieves the 5-10 most recent examples from the user's deletedEmailExamples sub-collection in Firestore.
+
+It constructs a detailed, zero-shot prompt for the Gemini API, including the retrieved examples and the content of the new email. The final question in the prompt must be: "Based on the provided examples, is the user likely to delete this new email without reading it? Respond with only a single word: 'DELETE' or 'KEEP'."
+
+Action:
+
+If the Gemini API responds with DELETE, the function uses the Gmail API's users.messages.modify() method to add the ID of the AI Low-Priority label to the new email.
+
+If the API responds with KEEP (or anything else), the function takes no action.
+
+5. Firestore Data Model
+
+/users/{userId}
+  - email: "user@example.com"
+  - displayName: "User Name"
+  - oauthRefreshToken: "ENCRYPTED_REFRESH_TOKEN"
+  - agentStatus: "active" | "inactive"
+  - gmailHistoryId: "123456"
+  - lowPriorityLabelId: "Label_123"
+  - /deletedEmailExamples/{exampleId}
+    - timestamp: Firestore.Timestamp
+    - from: "sender@domain.com"
+    - subject: "Example Subject"
+    - bodySnippet: "A short snippet of the email body..."
+6. User Interface (UI) Requirements
+
+A single-page React application.
+
+Landing Page: Explains what the service does, with a single "Connect with Google" button.
+
+Dashboard Page (post-login):
+
+Displays the user's name and email.
+
+Shows the agent's current status (e.g., "Status: Active").
+
+A prominent toggle switch to allow the user to enable or disable the agent. Toggling this will update the agentStatus field in Firestore and call the activateAgent or a deactivateAgent function.
+
+A "Log Out" button.
+
+7. Deliverables
+
+React Frontend: All necessary JSX/TSX components, CSS files, and logic for the UI.
+
+Node.js Backend: Separate JavaScript files for each Cloud Function (onUserCreate, activateAgent, learnFromDeletion, processNewEmail).
+
+Configuration Files: package.json for both frontend and backend, and firestore.rules for security.
+
+Deployment Guide: A README.md file with step-by-step instructions for:
+
+Setting up a new Google Cloud / Firebase project.
+
+Enabling the required APIs (Gmail, Cloud Functions, Pub/Sub, Firestore).
+
+Configuring the OAuth 2.0 Consent Screen.
+
+Deploying the Firebase Hosting site and the Cloud Functions.

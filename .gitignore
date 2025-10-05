@@ -1,0 +1,14 @@
+# Dependencies
+/node_modules
+/frontend/node_modules
+/backend/node_modules
+
+# Environment variables
+.env
+
+# Firebase
+.firebase
+firebase.json
+
+# Build output
+/frontend/build
